@@ -15,7 +15,7 @@ The `main` branch holds archival administration only. The preservation workflow 
 
 The preservation workflow first creates complete Git bundles of both upstreams and publishes them as permanent [release assets](https://github.com/SaridakisStamatisChristos/HereticArchive/releases), with SHA-256 checksums and ref manifests. It downloads the published files, restores each into a clean mirror, runs Git object integrity checks, and compares every captured branch and tag ID. No upstream code, tests or workflows are executed.
 
-Native branch import is a separate optional operation: GitHub's built-in Actions token cannot introduce upstream workflow files. To enable exact native branch and tag import, configure a repository secret named `ARCHIVE_PUSH_TOKEN` with a repository-scoped GitHub token authorized for Contents and Workflows write access, then manually run the preservation workflow. Never paste the token into chat or source code. If the secret is absent, a green run certifies release-bundle preservation only, not native branch import.
+Native branch import is a separate optional operation: GitHub's built-in Actions token cannot introduce upstream workflow files. To enable exact native branch and tag import, configure a repository secret named `ARCHIVE_PUSH_TOKEN` (or `HERETICARCHIVE`) with a repository-scoped GitHub token authorized for Contents and Workflows write access, then manually run the preservation workflow. Never paste the token into chat or source code. If the secret is absent, a green run certifies release-bundle preservation only, not native branch import.
 
 ## Restore offline
 
