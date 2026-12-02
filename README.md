@@ -28,3 +28,7 @@ In memory of the original author and with respect for the work of all contributo
 ## Import status
 
 See [Actions](https://github.com/SaridakisStamatisChristos/HereticArchive/actions) and [branches](https://github.com/SaridakisStamatisChristos/HereticArchive/branches). Bundle preservation and native branch import are separately reported in the workflow summary.
+
+## Grimoire metadata archive
+
+The separate [Grimoire preservation workflow](https://github.com/SaridakisStamatisChristos/HereticArchive/actions/workflows/grimoire.yml) discovers publicly accessible model repositories using the original collector's `heretic` and `reproducible` tags. It archives the unchanged `reproduce/reproduce.json` files at pinned source revisions, preserving attribution and reported licenses in an index. The workflow never loads models or executes upstream code. Gated models and GGUF repositories are excluded, missing files and failures are recorded, and no model weights are downloaded. Each snapshot is retained in a separate release with SHA-256 checksums and an independent restore test. A partial snapshot is explicitly reported if unresolved collection errors remain. Older snapshots are not overwritten. No personal access token or Hugging Face login is required. The published index is the authoritative record of coverage; the archive cannot recover previously deleted or inaccessible manifests.
