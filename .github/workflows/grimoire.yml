@@ -1,0 +1,70 @@
+name: Preserve public Heretic Grimoire manifests
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/grimoire.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: grimoire-preservation
+  cancel-in-progress: false
+
+jobs:
+  grimoire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out archival tools only
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Collect public metadata
+        env:
+          HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+          HF_HUB_DISABLE_TELEMETRY: '1'
+        run: |
+          set -euo pipefail
+          python -m pip install 'huggingface_hub==0.36.0'
+          python -m py_compile archive-tools/collect_grimoire.py
+          python archive-tools/collect_grimoire.py "$RUNNER_TEMP/grimoire"
+          (cd "$RUNNER_TEMP/grimoire" && sha256sum -c SHA256SUMS)
+      - name: Publish and independently verify snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP"
+          tag="grimoire-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$work/publish" "$work/download" "$work/restored"
+          tar -czf "$work/publish/grimoire.tar.gz" -C "$work/grimoire" .
+          cp "$work/grimoire/index.json" "$work/publish/index.json"
+          (cd "$work/publish" && sha256sum grimoire.tar.gz index.json > SHA256SUMS)
+          gh release create "$tag" "$work/publish/"* --target "$GITHUB_SHA" --title "Heretic Grimoire public manifest snapshot" --notes "Public metadata only. See index.json for revision provenance, license metadata, saved records, exclusions and collection failures. No model weights or upstream executable code are included."
+          gh release download "$tag" --dir "$work/download"
+          (cd "$work/download" && sha256sum -c SHA256SUMS)
+          tar -xzf "$work/download/grimoire.tar.gz" -C "$work/restored"
+          (cd "$work/restored" && sha256sum -c SHA256SUMS)
+          cmp "$work/download/index.json" "$work/restored/index.json"
+          python - "$work/restored/index.json" <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, sys
+          with open(sys.argv[1]) as f:
+              data = json.load(f)
+          print("## Verified Grimoire archive")
+          print(f"Discovered: {data['discovered']}")
+          for key, value in sorted(data["counts"].items()):
+              print(f"- {key}: {value}")
+          PY
+          echo "Release: https://github.com/$GH_REPO/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
+          # Do not label a snapshot with unresolved collection errors fully successful.
+          python - "$work/restored/index.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as f:
+              data = json.load(f)
+          if data["counts"].get("error"):
+              raise SystemExit("Partial snapshot saved; unresolved collection errors are listed in index.json.")
+          PY
