@@ -1,0 +1,85 @@
+name: Expand Grimoire public metadata archive
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/grimoire-expanded.yml'
+permissions:
+  contents: write
+concurrency:
+  group: grimoire-expanded
+  cancel-in-progress: false
+jobs:
+  catalogue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Retrieve and verify previous catalogue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/baseline"
+          gh release download grimoire-46908828851-1 --dir "$RUNNER_TEMP/baseline"
+          (cd "$RUNNER_TEMP/baseline" && sha256sum -c SHA256SUMS)
+      - name: Collect public metadata and historical manifests
+        env:
+          HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+          HF_HUB_DISABLE_TELEMETRY: '1'
+        run: |
+          set -euo pipefail
+          python -m pip install 'huggingface_hub==0.36.0'
+          python -m py_compile archive-tools/expand_grimoire.py
+          python archive-tools/expand_grimoire.py "$RUNNER_TEMP/baseline/index.json" "$RUNNER_TEMP/expanded"
+          (cd "$RUNNER_TEMP/expanded" && sha256sum -c SHA256SUMS)
+      - name: Publish and restore verified archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP"
+          tag="grimoire-expanded-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$work/publish" "$work/download" "$work/restored"
+          tar -czf "$work/publish/grimoire-expanded.tar.gz" -C "$work/expanded" .
+          cp "$work/expanded/index.json" "$work/publish/index.json"
+          (cd "$work/publish" && sha256sum grimoire-expanded.tar.gz index.json > SHA256SUMS)
+          gh release create "$tag" "$work/publish/"* --target "$GITHUB_SHA" --title "Expanded Grimoire public catalogue" --notes "Public metadata snapshot including prior discovery records, GGUF, gated public metadata, model cards, deduplicated files and bounded historical manifest recovery. Coverage and failures are documented in index.json. No model weights."
+          gh release download "$tag" --dir "$work/download"
+          (cd "$work/download" && sha256sum -c SHA256SUMS)
+          tar -xzf "$work/download/grimoire-expanded.tar.gz" -C "$work/restored"
+          (cd "$work/restored" && sha256sum -c SHA256SUMS)
+          cmp "$work/download/index.json" "$work/restored/index.json"
+          python - "$work/restored" <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import hashlib, json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          data = json.loads((root / "index.json").read_bytes())
+          baseline = json.loads((root / "baseline-index.json").read_bytes())
+          assert len(data["records"]) == data["discovered"]
+          assert len({r["model"] for r in data["records"]}) == data["discovered"]
+          assert {r["model"] for r in baseline["records"]} <= {r["model"] for r in data["records"]}
+          assert hashlib.sha256((root / "baseline-index.json").read_bytes()).hexdigest() == data["baseline_sha256"]
+          for row in data["records"]:
+              for file in row["files"]:
+                  if file["status"] == "saved":
+                      digest = file["sha256"]
+                      assert file["blob"] == f"blobs/{digest[:2]}/{digest}"
+                      raw = (root / file["blob"]).read_bytes()
+                      assert len(raw) == file["bytes"] and hashlib.sha256(raw).hexdigest() == digest
+          print("## Expanded catalogue: independently restored")
+          print(f"Baseline records: {data['baseline_discovered']}; total records: {data['discovered']}")
+          for key, value in sorted(data["counts"].items()):
+              print(f"- {key}: {value}")
+          PY
+          echo "Release: https://github.com/$GH_REPO/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
+          python - "$work/restored/index.json" <<'PY'
+          import json, sys
+          counts = json.load(open(sys.argv[1]))["counts"]
+          if any(counts.get(k, 0) for k in ("error", "history_errors", "file_errors")):
+              raise SystemExit("Verified partial snapshot published; unresolved errors are listed in index.json.")
+          PY
