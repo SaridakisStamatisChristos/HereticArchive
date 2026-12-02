@@ -1,0 +1,75 @@
+name: Preserve upstream Git histories
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/preserve.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: archival-import
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Fetch, preserve and verify upstream references
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEST: https://github.com/${{ github.repository }}.git
+        run: |
+          set -euo pipefail
+          # Never check out or execute upstream code.
+          gh auth setup-git
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          archive() {
+            local key="$1" source="$2" default="$3" entry="$4"
+            local repo="$work/$key.git"
+            git init --bare "$repo"
+            git -C "$repo" fetch --no-tags "$source" 'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'
+            git -C "$repo" fsck --full --no-reflogs
+            local manifest="$work/$key.tsv"
+            : > "$manifest"
+            printf '%s\t%s\t%s\n' "$(git -C "$repo" rev-parse "refs/heads/$default")" "refs/heads/$default" "refs/heads/$entry" >> "$manifest"
+            while read -r sha ref; do
+              case "$ref" in
+                refs/heads/*) dst="refs/heads/archive/$key/${ref#refs/heads/}" ;;
+                refs/tags/*) dst="refs/tags/$key/${ref#refs/tags/}" ;;
+                *) exit 1 ;;
+              esac
+              printf '%s\t%s\t%s\n' "$sha" "$ref" "$dst" >> "$manifest"
+            done < <(git -C "$repo" for-each-ref --format='%(objectname) %(refname)' refs/heads refs/tags)
+            local before="$work/$key-before"
+            git ls-remote --refs "$DEST" > "$before"
+            local -a specs=()
+            while IFS=$'\t' read -r sha ref dst; do
+              existing="$(awk -v ref="$dst" '$2 == ref {print $1}' "$before")"
+              if [[ -n "$existing" && "$existing" != "$sha" ]]; then
+                echo "Ref already exists with different object: $dst" >&2
+                exit 1
+              fi
+              if [[ -z "$existing" ]]; then
+                specs+=("$ref:$dst")
+              fi
+            done < "$manifest"
+            if (( ${#specs[@]} )); then
+              git -C "$repo" push --atomic "$DEST" "${specs[@]}"
+            fi
+            local after="$work/$key-after"
+            git ls-remote --refs "$DEST" > "$after"
+            while IFS=$'\t' read -r sha ref dst; do
+              actual="$(awk -v ref="$dst" '$2 == ref {print $1}' "$after")"
+              [[ "$actual" == "$sha" ]] || { echo "Mismatch: $dst" >&2; exit 1; }
+              printf 'Verified %s %s\n' "$sha" "$dst"
+            done < "$manifest"
+            printf '\n### %s\n\nVerified %s references.\n\nDefault commit: `%s`\n' "$key" "$(wc -l < "$manifest")" "$(git -C "$repo" rev-parse "refs/heads/$default")" >> "$GITHUB_STEP_SUMMARY"
+          }
+          archive original https://github.com/p-e-w/heretic.git master heretic-original
+          archive continuation https://github.com/Vinay-Umrethe/heretic.git master heretic-continuation
