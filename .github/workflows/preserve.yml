@@ -55,12 +55,12 @@ jobs:
       - name: Import exact branches and tags when authorized
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.ARCHIVE_PUSH_TOKEN }}
+          GH_TOKEN: ${{ secrets.ARCHIVE_PUSH_TOKEN || secrets.HERETICARCHIVE }}
           DEST: https://github.com/${{ github.repository }}.git
         run: |
           set -euo pipefail
           if [[ -z "$GH_TOKEN" ]]; then
-            echo "Branch import not attempted: ARCHIVE_PUSH_TOKEN is not configured. Verified Git bundles are preserved in Releases." >> "$GITHUB_STEP_SUMMARY"
+            echo "Branch import not attempted: neither ARCHIVE_PUSH_TOKEN nor HERETICARCHIVE is configured. Verified Git bundles are preserved in Releases." >> "$GITHUB_STEP_SUMMARY"
             echo "::notice::Native branch import requires a token with contents and workflows write permissions. Bundle preservation is independent."
             exit 0
           fi
